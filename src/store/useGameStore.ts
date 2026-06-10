@@ -14,8 +14,7 @@ import { generatePlanetPrices, refreshPlanetPrices } from '../utils/priceEngine'
 import { getGood } from '../data/goods';
 import { getPlanet } from '../data/planets';
 import { getRandomEvent } from '../data/events';
-
-const SAVE_KEY = 'space_trader_save_v1';
+import { localStorageAdapter, buildSavePayload } from '../hooks/usePersistence';
 
 export interface GameStore extends GameState {
   hasSave: () => boolean;
@@ -24,6 +23,9 @@ export interface GameStore extends GameState {
   saveGame: () => void;
   clearSave: () => void;
   setView: (view: GameState['currentView']) => void;
+
+  refreshAllMarketPrices: () => void;
+  refreshOtherPlanetPrices: () => void;
 
   buyGood: (goodId: string, quantity: number) => boolean;
   sellGood: (goodId: string, quantity: number) => boolean;
@@ -93,58 +95,38 @@ const createInitialState = (): GameState => {
 export const useGameStore = create<GameStore>((set, get) => ({
   ...createInitialState(),
 
-  hasSave: () => {
-    try {
-      return !!localStorage.getItem(SAVE_KEY);
-    } catch {
-      return false;
-    }
-  },
+  hasSave: () => localStorageAdapter.hasSave(),
 
   newGame: () => {
     set(createInitialState());
   },
 
   loadGame: () => {
-    try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return false;
-      const parsed = JSON.parse(raw) as GameState;
-      set(parsed);
-      return true;
-    } catch {
-      return false;
-    }
+    const parsed = localStorageAdapter.loadSave();
+    if (!parsed) return false;
+
+    const refreshedPrices = generatePlanetPrices();
+    set({
+      ...parsed,
+      planetPrices: refreshedPrices,
+    });
+    return true;
   },
 
   saveGame: () => {
-    try {
-      const state = get();
-      const toSave: GameState = {
-        credits: state.credits,
-        currentPlanetId: state.currentPlanetId,
-        ship: state.ship,
-        cargo: state.cargo,
-        planetPrices: state.planetPrices,
-        quests: state.quests,
-        statistics: state.statistics,
-        travelState: null,
-        battleState: null,
-        eventState: null,
-        currentView: state.currentView,
-      };
-      localStorage.setItem(SAVE_KEY, JSON.stringify(toSave));
-    } catch {
-      // ignore
-    }
+    localStorageAdapter.writeSave(buildSavePayload(get()));
   },
 
-  clearSave: () => {
-    try {
-      localStorage.removeItem(SAVE_KEY);
-    } catch {
-      // ignore
-    }
+  clearSave: () => localStorageAdapter.clearSave(),
+
+  refreshAllMarketPrices: () => {
+    set({ planetPrices: generatePlanetPrices() });
+  },
+
+  refreshOtherPlanetPrices: () => {
+    const state = get();
+    const ids = PLANETS.filter((p) => p.id !== state.currentPlanetId).map((p) => p.id);
+    set({ planetPrices: refreshPlanetPrices(state.planetPrices, ids) });
   },
 
   setView: (view) => set({ currentView: view }),
