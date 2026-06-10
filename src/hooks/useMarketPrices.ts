@@ -1,78 +1,95 @@
 import { useCallback } from 'react';
-import type { GameState } from '../types/game';
-import { PLANETS } from '../data/planets';
+import type { PriceMarketState } from '../utils/priceEngine';
 import {
-  generatePlanetPrices,
-  refreshPlanetPrices,
+  createInitialMarketState,
+  tickMarketState,
+  regeneratePlanetPricesFromMarket,
+  regeneratePartialPrices,
+  getTicksForOffline,
+  computePrice,
 } from '../utils/priceEngine';
-
-export type PriceRefreshScope = 'all' | 'others' | string[];
+import { PLANETS } from '../data/planets';
+import type { GameState } from '../types/game';
 
 export interface UseMarketPricesResult {
-  generateInitialPrices: () => Record<string, Record<string, number>>;
-  refreshPrices: (
-    current: Record<string, Record<string, number>>,
-    scope: PriceRefreshScope,
-    currentPlanetId?: string
+  createMarket: (now?: number) => PriceMarketState;
+  simulateOffline: (market: PriceMarketState, now?: number) => PriceMarketState;
+  tick: (market: PriceMarketState, ticks: number, now?: number) => PriceMarketState;
+  pricesFromMarket: (market: PriceMarketState) => Record<string, Record<string, number>>;
+  partialPrices: (
+    existing: Record<string, Record<string, number>>,
+    planetIds: string[],
+    market: PriceMarketState
   ) => Record<string, Record<string, number>>;
-  refreshPricesOnLoad: (state: GameState) => GameState;
-  simulatePriceDrift: (
-    current: Record<string, Record<string, number>>,
-    driftFactor?: number
-  ) => Record<string, Record<string, number>>;
+  singlePrice: (goodId: string, planetId: string, market: PriceMarketState) => number;
+  enrichFromSave: (state: GameState) => { marketState: PriceMarketState; planetPrices: Record<string, Record<string, number>> };
 }
 
 export function useMarketPrices(): UseMarketPricesResult {
-  const generateInitialPrices = useCallback(() => generatePlanetPrices(), []);
+  const createMarket = useCallback((now: number = Date.now()) => createInitialMarketState(now), []);
 
-  const refreshPrices = useCallback(
-    (
-      current: Record<string, Record<string, number>>,
-      scope: PriceRefreshScope,
-      currentPlanetId?: string
-    ): Record<string, Record<string, number>> => {
-      let ids: string[];
-      if (scope === 'all') {
-        ids = PLANETS.map((p) => p.id);
-      } else if (scope === 'others') {
-        ids = PLANETS.filter((p) => p.id !== currentPlanetId).map((p) => p.id);
-      } else {
-        ids = scope;
-      }
-      return refreshPlanetPrices(current, ids);
+  const simulateOffline = useCallback(
+    (market: PriceMarketState, now: number = Date.now()): PriceMarketState => {
+      const ticks = getTicksForOffline(market.lastTickAt, now);
+      if (ticks <= 0) return { ...market, lastTickAt: now };
+      return tickMarketState(market, ticks, now);
     },
     []
   );
 
-  const refreshPricesOnLoad = useCallback((state: GameState): GameState => {
-    return {
-      ...state,
-      planetPrices: generatePlanetPrices(),
-    };
-  }, []);
+  const tick = useCallback(
+    (market: PriceMarketState, ticks: number, now: number = Date.now()) =>
+      tickMarketState(market, ticks, now),
+    []
+  );
 
-  const simulatePriceDrift = useCallback(
+  const pricesFromMarket = useCallback(
+    (market: PriceMarketState) => regeneratePlanetPricesFromMarket(market),
+    []
+  );
+
+  const partialPrices = useCallback(
     (
-      current: Record<string, Record<string, number>>,
-      driftFactor: number = 0.15
-    ): Record<string, Record<string, number>> => {
-      const result: Record<string, Record<string, number>> = {};
-      for (const [planetId, goods] of Object.entries(current)) {
-        result[planetId] = {};
-        for (const [goodId, price] of Object.entries(goods)) {
-          const drift = 1 + (Math.random() - 0.5) * 2 * driftFactor;
-          result[planetId][goodId] = Math.max(1, Math.round(price * drift));
-        }
+      existing: Record<string, Record<string, number>>,
+      planetIds: string[],
+      market: PriceMarketState
+    ) => regeneratePartialPrices(existing, planetIds, market),
+    []
+  );
+
+  const singlePrice = useCallback(
+    (goodId: string, planetId: string, market: PriceMarketState) =>
+      computePrice(goodId, planetId, market),
+    []
+  );
+
+  const enrichFromSave = useCallback(
+    (state: GameState) => {
+      const now = Date.now();
+      let market = state.marketState ?? createInitialMarketState(now);
+
+      if (market.lastTickAt > 0) {
+        const ticks = getTicksForOffline(market.lastTickAt, now);
+        if (ticks > 0) market = tickMarketState(market, ticks, now);
+      } else {
+        market = createInitialMarketState(now);
       }
-      return result;
+
+      return {
+        marketState: market,
+        planetPrices: regeneratePlanetPricesFromMarket(market),
+      };
     },
     []
   );
 
   return {
-    generateInitialPrices,
-    refreshPrices,
-    refreshPricesOnLoad,
-    simulatePriceDrift,
+    createMarket,
+    simulateOffline,
+    tick,
+    pricesFromMarket,
+    partialPrices,
+    singlePrice,
+    enrichFromSave,
   };
 }

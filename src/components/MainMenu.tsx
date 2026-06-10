@@ -1,6 +1,7 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useGameStore } from '@/store/useGameStore';
+import { MarketService } from '@/services/marketService';
 
 interface Star {
   id: number;
@@ -62,19 +63,29 @@ export default function MainMenu() {
     };
   }, []);
 
+  const [toast, setToast] = useState<string | null>(null);
+
   const handleNewGame = () => {
     newGame();
     navigate('/game');
   };
 
   const handleContinue = () => {
-    if (loadGame()) {
+    const result = loadGame();
+    if (result.success) {
+      const msg = MarketService.describeOfflineTicks(result.offlineTicks);
+      if (result.offlineTicks > 0) {
+        setToast(msg);
+        setTimeout(() => setToast(null), 3000);
+      }
       navigate('/game');
     }
   };
 
   const handleClearSave = () => {
     clearSave();
+    setToast('存档已清除');
+    setTimeout(() => setToast(null), 2000);
   };
 
   const canContinue = hasSave();
@@ -194,6 +205,12 @@ export default function MainMenu() {
           <p className="tracking-widest">SYSTEM ONLINE · READY TO LAUNCH</p>
         </div>
       </div>
+
+      {toast && (
+        <div className="fixed top-8 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-lg border border-neon-cyan/50 bg-space-800/90 backdrop-blur-md shadow-neon-cyan font-mono text-sm text-neon-cyan animate-float">
+          📡 {toast}
+        </div>
+      )}
 
       <div
         className="absolute inset-0 pointer-events-none opacity-10"

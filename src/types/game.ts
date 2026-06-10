@@ -1,3 +1,5 @@
+import type { PriceMarketState } from '../utils/priceEngine';
+
 export type PlanetType = 'resource' | 'industrial' | 'trade' | 'home';
 
 export interface Planet {
@@ -146,6 +148,7 @@ export interface GameState {
   ship: ShipState;
   cargo: CargoItem[];
   planetPrices: Record<string, Record<string, number>>;
+  marketState: PriceMarketState;
   quests: QuestState[];
   statistics: Statistics;
   travelState: TravelState | null;

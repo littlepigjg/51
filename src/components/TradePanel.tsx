@@ -2,6 +2,7 @@ import React from 'react';
 import { useGameStore } from '../store/useGameStore';
 import { GOODS } from '../data/goods';
 import { getPlanet } from '../data/planets';
+import { describeTrend, describeSD } from '../utils/priceEngine';
 import { cn } from '../lib/utils';
 
 export default function TradePanel() {
@@ -11,6 +12,7 @@ export default function TradePanel() {
     planetPrices,
     cargo,
     ship,
+    marketState,
     buyGood,
     sellGood,
     getCargoUsed,
@@ -72,6 +74,16 @@ export default function TradePanel() {
   const circumference = 2 * Math.PI * 42;
   const strokeDashoffset = circumference - (cargoPercent / 100) * circumference;
 
+  const getTrendInfo = (goodId: string) => {
+    const trendValue = marketState.globalTrends[goodId]?.value ?? 0;
+    return describeTrend(trendValue);
+  };
+
+  const getSDInfo = (goodId: string) => {
+    const sdValue = marketState.planetSupplyDemand[currentPlanetId]?.[goodId] ?? 0;
+    return describeSD(sdValue);
+  };
+
   return (
     <div className="flex h-full w-full gap-6 p-6">
       <div className="flex-1">
@@ -94,6 +106,8 @@ export default function TradePanel() {
             const owned = cargo.find((c) => c.goodId === good.id)?.quantity || 0;
             const canBuy = maxBuy >= qty;
             const canSell = maxSell >= qty;
+            const trendInfo = getTrendInfo(good.id);
+            const sdInfo = getSDInfo(good.id);
 
             return (
               <div
@@ -117,6 +131,15 @@ export default function TradePanel() {
                       基准 ₵{good.basePrice}
                     </div>
                   </div>
+                </div>
+
+                <div className="mb-3 flex items-center gap-2 text-xs">
+                  <span className={cn('rounded px-1.5 py-0.5', trendInfo.color, 'bg-white/5')}>
+                    {trendInfo.label}
+                  </span>
+                  <span className={cn('rounded px-1.5 py-0.5', sdInfo.color, 'bg-white/5')}>
+                    {sdInfo.label}
+                  </span>
                 </div>
 
                 <div className="mb-3 flex items-center gap-2">

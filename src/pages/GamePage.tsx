@@ -29,7 +29,6 @@ export default function GamePage() {
     saveGame,
     ship,
     currentPlanetId,
-    refreshAllMarketPrices,
   } = useGameStore();
 
   const lastTimeRef = useRef<number>(performance.now());
@@ -37,10 +36,6 @@ export default function GamePage() {
   const wasTravelingRef = useRef<boolean>(false);
   const travelEventFiredRef = useRef<boolean>(false);
   const lastTravelRef = useRef<{ from: string; to: string } | null>(null);
-
-  useEffect(() => {
-    refreshAllMarketPrices();
-  }, [refreshAllMarketPrices]);
 
   if (!currentPlanetId) {
     navigate('/');

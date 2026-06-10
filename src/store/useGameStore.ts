@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { GameState, CargoItem, QuestState, BattleState, QuestStatus } from '../types/game';
-import { PLANETS } from '../data/planets';
+import { PLANETS, getDistance } from '../data/planets';
 import { QUESTS, getQuest } from '../data/quests';
 import {
   SHIELD_UPGRADES,
@@ -10,22 +10,24 @@ import {
   getCargoAtLevel,
   getDamageAtLevel,
 } from '../data/upgrades';
-import { generatePlanetPrices, refreshPlanetPrices } from '../utils/priceEngine';
+import { MarketService } from '../services/marketService';
 import { getGood } from '../data/goods';
-import { getPlanet } from '../data/planets';
 import { getRandomEvent } from '../data/events';
 import { localStorageAdapter, buildSavePayload } from '../hooks/usePersistence';
 
 export interface GameStore extends GameState {
   hasSave: () => boolean;
   newGame: () => void;
-  loadGame: () => boolean;
+  loadGame: () => { success: boolean; offlineTicks: number };
   saveGame: () => void;
   clearSave: () => void;
   setView: (view: GameState['currentView']) => void;
 
-  refreshAllMarketPrices: () => void;
-  refreshOtherPlanetPrices: () => void;
+  advanceMarketOnTravel: (toPlanetId: string, distanceFactor: number) => void;
+  applyTradeImpact: (goodId: string, quantity: number, isBuy: boolean) => number;
+
+  getGoodTrendInfo: (goodId: string) => { value: number; label: string; color: string };
+  getPlanetSDInfo: (goodId: string) => { value: number; label: string; color: string };
 
   buyGood: (goodId: string, quantity: number) => boolean;
   sellGood: (goodId: string, quantity: number) => boolean;
@@ -56,11 +58,16 @@ export interface GameStore extends GameState {
   ) => void;
 }
 
+const initFromMarket = () => {
+  const { market, prices } = MarketService.createInitial();
+  return { marketState: market, planetPrices: prices };
+};
+
 const createInitialState = (): GameState => {
-  const planetPrices = generatePlanetPrices();
+  const { marketState, planetPrices } = initFromMarket();
   const quests: QuestState[] = QUESTS.map((q) => ({
     id: q.id,
-    status: 'active',
+    status: 'active' as QuestStatus,
     progress: 0,
   }));
 
@@ -78,6 +85,7 @@ const createInitialState = (): GameState => {
     },
     cargo: [],
     planetPrices,
+    marketState,
     quests,
     statistics: {
       piratesDefeated: 0,
@@ -103,14 +111,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   loadGame: () => {
     const parsed = localStorageAdapter.loadSave();
-    if (!parsed) return false;
+    if (!parsed) return { success: false, offlineTicks: 0 };
 
-    const refreshedPrices = generatePlanetPrices();
+    const { market, prices, ticksApplied } = MarketService.loadWithOfflineCatchup(
+      parsed.marketState
+    );
+
     set({
       ...parsed,
-      planetPrices: refreshedPrices,
+      marketState: market,
+      planetPrices: prices,
     });
-    return true;
+    return { success: true, offlineTicks: ticksApplied };
   },
 
   saveGame: () => {
@@ -119,14 +131,37 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   clearSave: () => localStorageAdapter.clearSave(),
 
-  refreshAllMarketPrices: () => {
-    set({ planetPrices: generatePlanetPrices() });
+  advanceMarketOnTravel: (toPlanetId, distanceFactor) => {
+    const state = get();
+    const { market, planetPrices } = MarketService.advanceOnTravel(
+      state.marketState,
+      state.planetPrices,
+      toPlanetId,
+      distanceFactor
+    );
+    set({ marketState: market, planetPrices });
   },
 
-  refreshOtherPlanetPrices: () => {
+  applyTradeImpact: (goodId, quantity, isBuy) => {
     const state = get();
-    const ids = PLANETS.filter((p) => p.id !== state.currentPlanetId).map((p) => p.id);
-    set({ planetPrices: refreshPlanetPrices(state.planetPrices, ids) });
+    const { market, planetPrices, priceDelta } = MarketService.applyTradeImpact(
+      state.marketState,
+      state.planetPrices,
+      state.currentPlanetId,
+      goodId,
+      quantity,
+      isBuy
+    );
+    set({ marketState: market, planetPrices });
+    return priceDelta;
+  },
+
+  getGoodTrendInfo: (goodId) => {
+    return MarketService.getGoodTrendInfo(goodId, get().marketState);
+  },
+
+  getPlanetSDInfo: (goodId) => {
+    return MarketService.getPlanetSDInfo(goodId, get().currentPlanetId, get().marketState);
   },
 
   setView: (view) => set({ currentView: view }),
@@ -160,7 +195,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
       newCargo.push({ goodId, quantity, avgCost: price });
     }
 
-    set({ credits: newCredits, cargo: newCargo });
+    const { market, planetPrices } = MarketService.applyTradeImpact(
+      state.marketState,
+      state.planetPrices,
+      state.currentPlanetId,
+      goodId,
+      quantity,
+      true
+    );
+
+    set({ credits: newCredits, cargo: newCargo, marketState: market, planetPrices });
     get().saveGame();
     return true;
   },
@@ -184,13 +228,29 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     const stats = { ...state.statistics, tradesCompleted: state.statistics.tradesCompleted + 1 };
 
-    set({ credits: newCredits, cargo: newCargo, statistics: stats });
+    const { market, planetPrices } = MarketService.applyTradeImpact(
+      state.marketState,
+      state.planetPrices,
+      state.currentPlanetId,
+      goodId,
+      quantity,
+      false
+    );
+
+    set({
+      credits: newCredits,
+      cargo: newCargo,
+      statistics: stats,
+      marketState: market,
+      planetPrices,
+    });
 
     const store = get();
     store.updateQuestProgress('trade', 1);
 
     const quest = QUESTS.find(
-      (q) => q.type === 'deliver' && q.targetGoodId === goodId && q.targetPlanetId === state.currentPlanetId
+      (q) =>
+        q.type === 'deliver' && q.targetGoodId === goodId && q.targetPlanetId === state.currentPlanetId
     );
     if (quest) {
       store.updateQuestProgress('deliver', quantity, goodId, state.currentPlanetId);
@@ -298,10 +358,23 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const newProgress = state.travelState.progress + dt * 1000;
     if (newProgress >= state.travelState.duration) {
       const toPlanet = state.travelState.toPlanet;
+      const fromPlanet = state.travelState.fromPlanet;
+      const fromP = PLANETS.find((p) => p.id === fromPlanet);
+      const toP = PLANETS.find((p) => p.id === toPlanet);
+      const dist = fromP && toP ? getDistance(fromP, toP) : 0.5;
+
+      const { market, planetPrices } = MarketService.advanceOnTravel(
+        state.marketState,
+        state.planetPrices,
+        toPlanet,
+        dist
+      );
+
       set({
         travelState: null,
         currentPlanetId: toPlanet,
-        planetPrices: refreshPlanetPrices(state.planetPrices, [toPlanet]),
+        marketState: market,
+        planetPrices,
       });
 
       const store = get();
